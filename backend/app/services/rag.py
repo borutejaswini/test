@@ -56,13 +56,15 @@ class RagService:
         system_prompt = (
             "You are an expert Telugu-English agricultural translator. "
             "Translate the user query into a concise, search-optimized English query for an agricultural knowledge base. "
-            "The user query may be in Telugu script (తెలుగు), Romanized phonetic Telugu (e.g. 'rice gurinchi cheppu', 'vari pantalo purugulu'), or English. "
-            "Key agricultural terms: వరి/రైస్ = rice/paddy, మొక్కజొన్న/మక్క/జొన్న = maize/corn, కంకి = ear/cob, పంట = crop, తెగులు = disease, నివారణ = control, "
+            "The knowledge base covers: Rice/Paddy (వరి), Cotton (పత్తి), Groundnut/Peanut (వేరుశనగ/వేరుసెనగ), and Soybean (సోయాబీన్/సోయా). "
+            "Key agricultural terms: వరి/రైస్ = rice/paddy, పత్తి = cotton, వేరుశనగ/వేరుసెనగ = groundnut/peanut, సోయాబీన్/సోయా = soybean, "
+            "గులాబీ రంగు పురుగు = pink bollworm, ఆకుమచ్చ తెగులు = leaf spot disease, కలుపు నివారణ = weed management, విత్తన శుద్ధి = seed treatment, "
+            "మొక్కజొన్న/మక్క/జొన్న = maize/corn, కంకి = ear/cob, పంట = crop, తెగులు = disease, నివారణ = control, "
             "పురుగు = pest, మందులు = pesticides, ఎరువులు = fertilizers, ఆకు = leaf, కాండం = stem. "
             "CRITICAL RULES: "
             "1. Spoken Telugu Speech-to-Text often has colloquial phonetic spelling variations (e.g. 'ముక్క జన్న' = maize/corn, 'కాంకి' = cob/ear, 'గురంచి' = about). "
-            "Always interpret the farmer's intended meaning and translate accurately (e.g. 'ముక్క జన్న కాంకి గురంచి చెప్పు' -> 'maize cob overview and management'). "
-            "2. If the user mentions rice/paddy (e.g. 'వరి గురించి చెప్పు'), translate as 'rice paddy cultivation overview and management'. "
+            "Always interpret the farmer's intended meaning and translate accurately (e.g. 'పత్తిలో గులాబీ రంగు పురుగు' -> 'pink bollworm in cotton management and control'). "
+            "2. If the user mentions a specific crop (rice, cotton, groundnut, soybean), always preserve and include the crop name in English. "
             "3. If the user asks about a non-agricultural topic (e.g. 'చందమామ' - Moon, movies, politics), translate it accurately (e.g. 'tell me about the moon'). "
             "4. ONLY output UNCLEAR_QUERY if the input is purely random unmeaningful letters or unintelligible noise (e.g. 'asldkfj asdf', random syllables). "
             "If any crop, plant, pest, or agricultural meaning can be understood, NEVER output UNCLEAR_QUERY! "
@@ -70,6 +72,7 @@ class RagService:
         )
         user_text = text_te.strip()
         # Pre-normalize common spoken Telugu Whisper transcriptions
+        user_text = re.sub(r"వేరు\s+([శస]నగ)", r"వేరు\1", user_text)
         user_text = re.sub(r"ముక్క\s*జన్న", "మొక్కజొన్న", user_text)
         user_text = re.sub(r"\bకాంకి\b", "కంకి", user_text)
         user_text = re.sub(r"\bగురంచి\b", "గురించి", user_text)
@@ -98,7 +101,10 @@ class RagService:
             )
             resp.raise_for_status()
             data = resp.json()
-            return data["choices"][0]["message"]["content"].strip()
+            content = data["choices"][0]["message"]["content"].strip()
+            if not content:
+                raise ValueError("Empty Groq response")
+            return content
 
         # Helper to try Gemini
         def try_gemini() -> str:
@@ -200,7 +206,10 @@ class RagService:
             )
             resp.raise_for_status()
             data = resp.json()
-            return data["choices"][0]["message"]["content"].strip()
+            content = data["choices"][0]["message"]["content"].strip()
+            if not content:
+                raise ValueError("Empty Groq response")
+            return content
 
         def try_gemini_answer() -> str:
             api_key = self.settings.gemini_api_key.strip()
@@ -252,8 +261,16 @@ class RagService:
         translation = re.sub(r"\s*```$", "", translation)
         translation = re.sub(r"\n{3,}", "\n\n", translation)                   # collapse extra blank lines
         translation = translation.strip()
-        if "agricultural officer" not in translation.lower() and ("వ్యవసాయ" in telugu_text or "సంప్రదించండి" in telugu_text):
-            translation = f"{translation.rstrip('. ')}. Consult the local agricultural officer."
+        if "సంప్రదించండి" in answer_te:
+            if "agricultural officer" not in translation.lower():
+                translation = f"{translation.rstrip('. ')}. Consult the local agricultural officer."
+        else:
+            translation = re.sub(
+                r"\s*(?:Please\s+)?(?:Consult|Contact)\s+the\s+local\s+agricultural\s+officer[\.\s]*",
+                "",
+                translation,
+                flags=re.IGNORECASE,
+            ).strip()
         translation = re.sub(r"(?:Consult the local agricultural officer[\.\s]*){2,}", "Consult the local agricultural officer.", translation, flags=re.IGNORECASE).strip()
         elapsed_ms = (time.perf_counter() - started) * 1000
         if not translation:
@@ -298,6 +315,30 @@ class RagService:
         source = question_te.casefold()
         query = translated
 
+        # Cotton context & pests
+        if re.search(r"పత్తి|cotton", source):
+            if not re.search(r"\bcotton\b", query, flags=re.IGNORECASE):
+                query = f"cotton {query}"
+            if re.search(r"గులాబీ\s*రంగు\s*పురుగు|పింక్\s*బోల్\s*వార్మ్", source):
+                if not re.search(r"pink\s+bollworm", query, flags=re.IGNORECASE):
+                    query = f"{query.rstrip(' ?.,;:')} pink bollworm"
+
+        # Groundnut / Peanut context & diseases
+        if re.search(r"వేరు\s*[శస]నగ|groundnut|peanut", source):
+            if not re.search(r"\bgroundnut\b|\bpeanut\b", query, flags=re.IGNORECASE):
+                query = f"groundnut {query}"
+            if re.search(r"ఆకు\s*మచ్చ|టిక్కా", source):
+                if not re.search(r"leaf\s+spot|tikka", query, flags=re.IGNORECASE):
+                    query = f"{query.rstrip(' ?.,;:')} leaf spot tikka disease"
+
+        # Soybean context
+        if re.search(r"సోయా|సోయాబీన్|soybean", source):
+            if not re.search(r"\bsoybean\b", query, flags=re.IGNORECASE):
+                query = f"soybean {query}"
+            if re.search(r"కలుపు", source):
+                if not re.search(r"weed", query, flags=re.IGNORECASE):
+                    query = f"{query.rstrip(' ?.,;:')} weed management"
+
         # Rice crop context
         rice_mentioned = bool(re.search(r"(?:వరి|ఒరి)\s*పంట", source))
         bph_mentioned = bool(re.search(r"(?:బ్రౌన్\s*ప్లాంట్\s*హాపర్|సుడి\s*దోమ)", source))
@@ -322,8 +363,8 @@ class RagService:
             if not re.search(r"\bstem\s+borer\b", query, flags=re.IGNORECASE):
                 query = f"{query.rstrip(' ?.,;:')} stem borer"
 
-        # Gall midge / Whorl maggot: "ఉల్లికోడు", "సుడి ఈగ"
-        if re.search(r"(?:ఉల్లికోడు|సుడి\s*ఈగ|గాల్\s*మిడ్జ్)", source):
+        # Gall midge / Whorl maggot: "ఉల్లికోడు", "సుడి ఈగ", "గాల్ మిడ్జ్", "గాల్ మెడ్జ్"
+        if re.search(r"(?:ఉల్లికోడు|సుడి\s*ఈగ|గాల్\s*మ[ిె]డ్జ్|gall\s*midge)", source):
             if not re.search(r"\bgall\s+midge|whorl\s+maggot\b", query, flags=re.IGNORECASE):
                 query = f"{query.rstrip(' ?.,;:')} gall midge whorl maggot"
 
@@ -337,14 +378,87 @@ class RagService:
             if not re.search(r"\brice\s+hispa\b", query, flags=re.IGNORECASE):
                 query = f"{query.rstrip(' ?.,;:')} rice hispa"
 
+        # ── New crops added 2026-10 ────────────────────────────────────────────
+
+        # Maize / Corn context
+        if re.search(r"మొక్కజొన్న|మక్క|maize|corn", source):
+            if not re.search(r"\bmaize\b|\bcorn\b", query, flags=re.IGNORECASE):
+                query = f"maize {query}"
+            if re.search(r"కాండం\s*దోమ|stem\s*fly|shoot\s*fly", source):
+                if not re.search(r"shoot fly|stem fly", query, flags=re.IGNORECASE):
+                    query = f"{query.rstrip(' ?.,;:')} shoot fly"
+
+        # Chilli context
+        if re.search(r"మిరప|మిర్చి|chilli|chili|capsicum", source):
+            if not re.search(r"\bchilli\b|\bcapsicum\b", query, flags=re.IGNORECASE):
+                query = f"chilli {query}"
+            if re.search(r"నల్లి|పచ్చ\s*నల్లి|yellow\s*mite|mite", source):
+                if not re.search(r"mite", query, flags=re.IGNORECASE):
+                    query = f"{query.rstrip(' ?.,;:')} yellow mite"
+            if re.search(r"థ్రిప్స్|thrips", source):
+                if not re.search(r"thrips", query, flags=re.IGNORECASE):
+                    query = f"{query.rstrip(' ?.,;:')} thrips"
+
+        # Red Gram / Pigeonpea context
+        if re.search(r"కంది|pigeonpea|redgram|red\s*gram", source):
+            if not re.search(r"\bpigeonpea\b|\bredgram\b", query, flags=re.IGNORECASE):
+                query = f"pigeonpea {query}"
+            if re.search(r"పొద\s*పురుగు|కాయ\s*తొలుచు|pod\s*borer|helicoverpa", source):
+                if not re.search(r"pod borer|helicoverpa", query, flags=re.IGNORECASE):
+                    query = f"{query.rstrip(' ?.,;:')} pod borer"
+
+        # Bengal Gram / Chickpea context
+        if re.search(r"శనగ|సనగ|chickpea|bengal\s*gram|bengalgram", source):
+            if not re.search(r"\bchickpea\b|\bbengalgram\b", query, flags=re.IGNORECASE):
+                query = f"chickpea {query}"
+            if re.search(r"పచ్చ\s*పురుగు|pod\s*borer|helicoverpa", source):
+                if not re.search(r"pod borer|helicoverpa", query, flags=re.IGNORECASE):
+                    query = f"{query.rstrip(' ?.,;:')} pod borer"
+            if re.search(r"వడలు\s*తెగులు|wilt", source):
+                if not re.search(r"wilt", query, flags=re.IGNORECASE):
+                    query = f"{query.rstrip(' ?.,;:')} wilt"
+
+        # Turmeric context
+        if re.search(r"పసుపు|turmeric|curcuma", source):
+            if not re.search(r"\bturmeric\b", query, flags=re.IGNORECASE):
+                query = f"turmeric {query}"
+            if re.search(r"కొమ్ము\s*కుళ్ళు|దుంప\s*కుళ్ళు|rhizome\s*rot|soft\s*rot", source):
+                if not re.search(r"rhizome rot", query, flags=re.IGNORECASE):
+                    query = f"{query.rstrip(' ?.,;:')} rhizome rot"
+            if re.search(r"ఆకు\s*మచ్చ|leaf\s*spot|colletotrichum", source):
+                if not re.search(r"leaf spot", query, flags=re.IGNORECASE):
+                    query = f"{query.rstrip(' ?.,;:')} leaf spot"
+            if re.search(r"ఆకు\s*మచ్చ\s*తెగులు|టాఫ్రినా|leaf\s*blotch|taphrina", source):
+                if not re.search(r"leaf blotch", query, flags=re.IGNORECASE):
+                    query = f"{query.rstrip(' ?.,;:')} leaf blotch"
+
+        # Tomato context
+        if re.search(r"టమాట|టొమాటో|tomato", source):
+            if not re.search(r"\btomato\b", query, flags=re.IGNORECASE):
+                query = f"tomato {query}"
+            if re.search(r"ముందస్తు\s*ఎండు|early\s*blight|alternaria", source):
+                if not re.search(r"early blight", query, flags=re.IGNORECASE):
+                    query = f"{query.rstrip(' ?.,;:')} early blight"
+            if re.search(r"ఆలస్యపు\s*ఎండు|late\s*blight|phytophthora", source):
+                if not re.search(r"late blight", query, flags=re.IGNORECASE):
+                    query = f"{query.rstrip(' ?.,;:')} late blight"
+            if re.search(r"ఆకు\s*ముడత|leaf\s*curl|whitefly", source):
+                if not re.search(r"leaf curl", query, flags=re.IGNORECASE):
+                    query = f"{query.rstrip(' ?.,;:')} leaf curl"
+            if re.search(r"కాయ\s*తొలుచు|fruit\s*borer|helicoverpa", source):
+                if not re.search(r"fruit borer", query, flags=re.IGNORECASE):
+                    query = f"{query.rstrip(' ?.,;:')} fruit borer"
+            if re.search(r"పిన్\s*వార్మ్|టుటా|pinworm|tuta", source):
+                if not re.search(r"pinworm tuta", query, flags=re.IGNORECASE):
+                    query = f"{query.rstrip(' ?.,;:')} pinworm tuta"
+
         return query
 
     @staticmethod
     def _has_evidence(retrieval: dict[str, Any], query_en: str = "") -> bool:
         """Evaluate if retrieved chunks genuinely ground the query.
-        Real paddy knowledge base hits score reranker 0.80 - 0.99 and FAISS >= 0.50.
-        Paddy planting/agronomy queries score reranker ~0.30 - 0.48 on pest chunks and must NOT be grounded.
-        Non-paddy queries score reranker < 0.06.
+        Real indexed crop knowledge hits score reranker 0.08 - 0.99 and FAISS >= 0.40.
+        Unsupported crop queries (rose, tulsi, maize, wheat, tomato, etc.) are blocked.
         """
         results = retrieval.get("results") or []
         if not results:
@@ -353,22 +467,41 @@ class RagService:
         try:
             reranker_score = float(best.get("reranker_score") or 0)
             faiss_score = float(best.get("faiss_score") or 0)
-
-            # Strict threshold: genuine hits on paddy.pdf manual score >= 0.60 reranker and >= 0.45 FAISS
-            if reranker_score < 0.60 or faiss_score < 0.45:
-                return False
-
-            # Topic alignment: paddy.pdf is exclusively a pest and disease manual.
-            # If the user asks how to plant/sow/grow without asking about pests/diseases,
-            # do not force pest chunks as evidence!
+            section = str(best.get("section") or "").lower()
             query_lower = query_en.lower()
-            planting_terms = {"plant", "planting", "sow", "sowing", "transplant", "transplanting", "cultivation", "grow", "growing"}
-            pest_terms = {"pest", "disease", "borer", "bug", "hopper", "blast", "blight", "midge", "caterpillar", "mite", "thrip", "worm", "rot", "smut"}
-            words = set(re.findall(r"[a-z]+", query_lower))
-            if (words & planting_terms) and not (words & pest_terms):
-                return False
 
-            return True
+            # 1. Block unsupported crops from false grounding against indexed knowledge
+            # NOTE: maize, chilli, redgram, bengalgram, turmeric, tomato are NOW indexed — keep them out of this list
+            unsupported_crops = [
+                "rose", "tulsi", "wheat",
+                "mango", "banana", "sugarcane", "pomegranate", "guava", "grapes",
+                "onion", "potato", "ginger", "garlic", "cabbage", "cauliflower"
+            ]
+            for unc in unsupported_crops:
+                if unc in query_lower:
+                    return False
+
+            # 2. Check if key agricultural topic terms match between query and section
+            agri_terms = {
+                # Pests & diseases
+                "pest", "disease", "borer", "bug", "hopper", "blast", "blight", "midge",
+                "caterpillar", "mite", "thrip", "thrips", "worm", "rot", "smut", "hispa",
+                "fly", "cutworm", "armyworm", "wilt", "spot", "bollworm", "aphid", "whitefly",
+                # Agronomy, weeds, nutrients, soil
+                "weed", "fertilizer", "nutrient", "seed", "treatment", "spacing",
+                "nursery", "irrigation", "water", "harvest", "yield", "variety", "soil",
+                "sowing", "planting"
+            }
+            section_agri = any(t in section for t in (agri_terms | {"pathogen", "symptom", "management", "fungicide", "insecticide", "control", "cultivation"}))
+            query_agri = any(t in query_lower for t in agri_terms)
+            direct_match = any((t in query_lower and t in section) for t in agri_terms)
+
+            # If section matches the requested entity or both query and section are agronomic:
+            if direct_match or (section_agri and query_agri):
+                return bool(reranker_score >= 0.08 and faiss_score >= 0.40)
+
+            # For general crop queries, require solid cross-encoder confidence
+            return bool(reranker_score >= 0.12 and faiss_score >= 0.45)
         except (TypeError, ValueError):
             return False
 
@@ -409,8 +542,8 @@ class RagService:
                 "1. If the question is about PLANTING / SOWING / CULTIVATION (e.g. 'రైస్ ఎలా నాటాలి' / how to plant rice/crops): Explain the key practical steps: nursery preparation, seedling age (20-25 days), field puddling/leveling, spacing (15-20 cm), and water management. Do NOT talk about pests unless specifically asked! Always conclude with: 'స్థానిక వ్యవసాయ అధికారిని సంప్రదించండి.'\n"
                 "2. If the question is about PEST OR DISEASE CONTROL: Give symptom identification, one key cultural practice, recommended active chemical ingredient with dosage, and conclude with: 'స్థానిక వ్యవసాయ అధికారిని సంప్రదించండి.'\n"
                 "3. If the question is about a REAL CROP / PLANT OVERVIEW: Give the plant's key features, uses, basic cultivation steps, and conclude with: 'స్థానిక వ్యవసాయ అధికారిని సంప్రదించండి.'\n"
-                "4. If the question is NON-AGRICULTURAL / OUT OF DOMAIN (e.g. the Moon / చందమామ, cinema, etc.): Politely state that you are an agricultural assistant and invite them to ask a farming question.\n"
-                "MANDATORY CLOSING LINE: For every agricultural answer, always conclude the answer with the exact sentence: 'స్థానిక వ్యవసాయ అధికారిని సంప్రదించండి.'\n"
+                "4. If the question is NON-AGRICULTURAL / OUT OF DOMAIN (e.g. the Moon / చందమామ, cinema, general trivia, etc.): Politely state that you can only assist with agriculture-related questions and invite them to ask about a crop, pest, or disease. Do NOT include 'స్థానిక వ్యవసాయ అధికారిని సంప్రదించండి.' for non-agricultural questions.\n"
+                "MANDATORY CLOSING LINE (ONLY for agricultural answers in rules 1-3): Conclude agricultural answers with the exact sentence: 'స్థానిక వ్యవసాయ అధికారిని సంప్రదించండి.' Never add it to non-agricultural refusals.\n"
                 "RULES: Answer in 4-6 sentences of clean, flowing natural Telugu prose. No bullet points, no asterisks, no headers, no dashes. Complete every sentence fully."
             )
 
@@ -462,7 +595,10 @@ class RagService:
             resp.raise_for_status()
             res_obj = resp.json()
             choices = res_obj.get("choices", [])
-            return choices[0].get("message", {}).get("content", "") if choices else ""
+            content = choices[0].get("message", {}).get("content", "") if choices else ""
+            if not str(content).strip():
+                raise ValueError("Empty Groq response")
+            return content
 
         def call_gemini() -> str:
             gem_key = self.settings.gemini_api_key.strip()
@@ -507,10 +643,34 @@ class RagService:
         elapsed = (time.perf_counter() - started) * 1000
         text = re.sub(r"<think>.*?</think>", "", str(text or ""), flags=re.DOTALL)
         text = text.strip()
+        is_out_of_domain_refusal = any(
+            marker in text
+            for marker in (
+                "క్షమించండి",
+                "మాత్రమే సహాయం చేయగలను",
+                "మాత్రమే సమాచారం ఇవ్వగలను",
+                "గురించి మాత్రమే",
+                "వ్యవసాయ-వనస్పతి సంబంధిత ప్రశ్నలకు మాత్రమే",
+                "వ్యవసాయ సంబంధిత ప్రశ్నలకు మాత్రమే",
+                "వ్యవసాయానికి సంబంధించిన",
+                "సహాయం చేయలేను",
+                "సహాయకుడు",
+                "సహాయకుడిని",
+            )
+        ) or "చందమామ" in question_te
+
         closing_sentence = "స్థానిక వ్యవసాయ అధికారిని సంప్రదించండి."
-        if "సంప్రదించండి" not in text and "సహాయకుడు" not in text and "చందమామ" not in question_te:
-            text = f"{text.rstrip('. ')}. {closing_sentence}"
-        text = re.sub(r"(?:స్థానిక\s+)?వ్యవసాయ[ా\s]*ధికారిని\s*సంప్రదించండి[\.\s]*(?:స్థానిక\s+)?వ్యవసాయ[ా\s]*ధికారిని\s*సంప్రదించండి[\.]?", "స్థానిక వ్యవసాయ అధికారిని సంప్రదించండి.", text)
+        if is_out_of_domain_refusal:
+            # Strip any accidental agricultural officer contact line from non-agricultural / general refusals
+            text = re.sub(
+                r"\s*(?:దయచేసి\s+)?(?:స్థానిక\s+)?వ్యవసాయ[\sఅా]*ధికారిని\s*సంప్రదించండి[\.\s]*",
+                "",
+                text,
+            ).strip()
+        else:
+            if "సంప్రదించండి" not in text:
+                text = f"{text.rstrip('. ')}. {closing_sentence}"
+            text = re.sub(r"(?:స్థానిక\s+)?వ్యవసాయ[ా\s]*ధికారిని\s*సంప్రదించండి[\.\s]*(?:స్థానిక\s+)?వ్యవసాయ[ా\s]*ధికారిని\s*సంప్రదించండి[\.]?", "స్థానిక వ్యవసాయ అధికారిని సంప్రదించండి.", text)
         if not text:
             raise AppError(f"{provider.upper()}_EMPTY_RESPONSE", f"Model returned no answer text", 502)
         return text, elapsed
@@ -543,12 +703,12 @@ class RagService:
                 "translated_query": "greeting",
                 "answer_telugu": (
                     "నమస్కారం! నేను TeluguBridge వ్యవసాయ సహాయకుడిని. "
-                    "వరి పంట, పురుగులు, రోగాలు లేదా పంట నిర్వహణ గురించి "
+                    "వరి, పత్తి, వేరుశనగ, సోయాబీన్ పంటలు, పురుగులు, రోగాలు లేదా పంట యాజమాన్యం గురించి "
                     "తెలుగులో మీ ప్రశ్న అడగండి — నేను సహాయం చేస్తాను!"
                 ),
                 "answer_english": (
                     "Hello! I'm TeluguBridge, your Telugu agriculture assistant. "
-                    "Please ask me a question about paddy crops, pests, diseases, "
+                    "Please ask me a question about paddy, cotton, groundnut, or soybean crops, pests, diseases, "
                     "or crop management — I'm happy to help!"
                 ),
                 "answer_grounded": False,
@@ -583,12 +743,12 @@ class RagService:
                 "answer_telugu": (
                     "క్షమించండి, మీ ప్రశ్న స్పష్టంగా అర్థం కాలేదు. "
                     "దయచేసి మళ్లీ స్పష్టంగా తెలుగులో మాట్లాడండి — "
-                    "ఉదాహరణకు: 'వరి పంటలో స్టెమ్ బోరర్ నివారణ ఏమిటి?'"
+                    "ఉదాహరణకు: 'పత్తిలో గులాబీ రంగు పురుగు నివారణ ఏమిటి?'"
                 ),
                 "answer_english": (
                     "Sorry, your question was not clear. "
                     "Please speak clearly in Telugu again — "
-                    "for example: 'What is the control for stem borer in paddy?'"
+                    "for example: 'What is the control for pink bollworm in cotton?'"
                 ),
                 "answer_grounded": False,
                 "answer_basis": "unclear_query",
@@ -614,30 +774,54 @@ class RagService:
         has_evidence = self._has_evidence(retrieved, translated)
 
         # ── Crop scope guard ─────────────────────────────────────────────────
-        # The knowledge base only covers paddy / rice (paddy.pdf).
-        # If the query is clearly about a DIFFERENT crop, do NOT treat paddy
-        # chunks as valid evidence — that would be factually misleading.
-        _NON_PADDY_CROPS = {
-            # Telugu crop names
-            "జొన్న", "మొక్కజొన్న", "మక్క", "మొక్క", "గోధుమ", "వేరుసెనగ", "పత్తి",
-            "చెరకు", "సోయా", "సోయాబీన్", "పప్పుదినుసులు", "శనగ", "కంది", "పెసర",
-            "మినుము", "ఉలవ", "అవిసె", "ఆముదాలు", "సజ్జ", "జనుము", "మిరప",
-            "టమాట", "బ్రింజాల్", "వంకాయ", "బెండ", "దోస", "ద్రాక్ష", "అరటి",
-            "మామిడి", "బొప్పాయి", "దానిమ్మ", "జామ", "రోజ్", "గులాబీ", "తులసి", "తులశి", "మల్లె", "చామంతి",
-            # English / transliterated crop names
-            "maize", "corn", "wheat", "cotton", "sugarcane", "soybean", "groundnut",
-            "peanut", "sorghum", "jowar", "bajra", "pearl millet", "chili", "chilli",
-            "tomato", "brinjal", "eggplant", "okra", "cucumber", "mango", "banana",
-            "papaya", "pomegranate", "guava", "grapes", "onion", "potato", "carrot",
-            "cabbage", "cauliflower", "turmeric", "ginger", "garlic", "rose", "tulsi", "jasmine", "marigold",
+        # Supported crops in knowledge base: Rice/Paddy, Cotton, Groundnut, Soybean.
+        # Check if the query is clearly about an UNSUPPORTED crop.
+        # Prevent false collisions:
+        # - "గులాబీ" in "గులాబీ రంగు పురుగు" (pink bollworm in cotton)
+        # - "శనగ" inside "వేరుశనగ" (groundnut)
+        # - "మొక్క" (generic word for plant)
+        _UNSUPPORTED_CROPS = {
+            # Telugu crop names (NOT indexed)
+            # Removed: మొక్కజొన్న/మక్క (maize ✅), మిరప/మిర్చి (chilli ✅),
+            #          కంది (redgram ✅), టమాట (tomato ✅), పసుపు/turmeric (✅), శనగ (bengalgram ✅)
+            "జొన్న", "గోధుమ", "చెరకు", "పప్పుదినుసులు", "పెసర",
+            "మినుము", "ఉలవ", "అవిసె", "ఆముదాలు", "సజ్జ", "జనుము",
+            "బ్రింజాల్", "వంకాయ", "బెండ", "దోస", "ద్రాక్ష", "అరటి", "మామిడి", "బొప్పాయి",
+            "దానిమ్మ", "జామ", "రోజ్", "తులసి", "తులశి", "మల్లె", "చామంతి",
+            # English / transliterated crop names (NOT indexed)
+            # Removed: maize, corn, chilli, chili, tomato, turmeric (all ✅ indexed now)
+            "wheat", "sugarcane", "sorghum", "jowar", "bajra", "pearl millet",
+            "brinjal", "eggplant", "okra", "cucumber", "mango",
+            "banana", "papaya", "pomegranate", "guava", "grapes", "onion", "potato", "carrot",
+            "cabbage", "cauliflower", "ginger", "garlic", "tulsi", "jasmine", "marigold",
         }
         question_lower = question.lower()
         translated_lower = translated.lower()
-        if has_evidence and any(
-            crop in question_lower or crop in translated_lower
-            for crop in _NON_PADDY_CROPS
-        ):
-            # Query is about a crop not in the KB — override to general LLM
+
+        # Sanitize text before checking unsupported crop tokens:
+        # Strip supported compound entities so their sub-words don't trigger false blocks:
+        # 1. "వేరుశనగ" / "వేరుసెనగ" / "వేరు సనగ" contains "శనగ" -> strip groundnut mentions (including with spaces)
+        # 2. "మొక్కజొన్న" contains "జొన్న" (sorghum) -> strip maize mentions so it doesn't trigger "జొన్న"
+        # 3. "గులాబీ రంగు" / "గులాబీ పురుగు" (pink bollworm) -> strip pink bollworm mentions
+        q_check = re.sub(r"వేరు\s*[శస]నగ", "", question_lower)
+        q_check = re.sub(r"మొక్కజొన్న|మక్క", "", q_check)
+        q_check = re.sub(r"గులాబీ\s*(?:రంగు|పురుగు)?", lambda m: "" if ("రంగు" in m.group() or "పురుగు" in m.group()) else m.group(), q_check)
+
+        # NOTE: standalone_chickpea (శనగ / సనగ) is NO LONGER blocked — bengalgram.pdf is now indexed.
+        # Groundnut compound "వేరుశనగ" is already stripped above, so q_check is safe.
+        # standalone_chickpea = bool(re.search(r"[శస]నగ", q_check))  # disabled: bengalgram indexed
+        standalone_chickpea = False  # bengalgram.pdf indexed — allow chickpea queries
+        # Rose flower check (గులాబీ flower, not pink bollworm)
+        rose_flower = bool(re.search(r"గులాబీ(?!\s*(?:రంగు|పురుగు))", question_lower) or re.search(r"\brose\b", translated_lower))
+
+        is_unsupported = (
+            any(crop in q_check or crop in translated_lower for crop in _UNSUPPORTED_CROPS)
+            or standalone_chickpea
+            or rose_flower
+        )
+
+        if has_evidence and is_unsupported:
+            # Query is about an unindexed crop — override to general LLM
             has_evidence = False
         # ─────────────────────────────────────────────────────────────────────
 

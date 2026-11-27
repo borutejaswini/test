@@ -7,7 +7,7 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_SOURCE = PROJECT_ROOT / "data" / "processed_documents" / (
-    "d1d3a9a2be5898c7236631d42550028f5acbea306e4311cdb26c7953881a58ea.jsonl"
+    "all_crops_knowledge.jsonl"
 )
 DEFAULT_STORE = PROJECT_ROOT / "data" / "vector_store"
 

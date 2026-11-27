@@ -193,9 +193,17 @@ def ingest_pdf(
                 ocr_used = False
                 method = "text"
                 if not _quality_sufficient(raw_text, settings):
-                    method = "ocr"
-                    ocr_used = True
-                    raw_text = run_ocr(page, settings, source=relative, page_number=page_number)
+                    try:
+                        method = "ocr"
+                        ocr_used = True
+                        raw_text = run_ocr(page, settings, source=relative, page_number=page_number)
+                    except IngestionError as ocr_err:
+                        if ocr_err.code == "OCR_NOT_INSTALLED" and not page.get_images():
+                            logger.info("Page %d has no images and low text; treating as blank without OCR", page_number)
+                            method = "text"
+                            ocr_used = False
+                        else:
+                            raise
                 text = clean_page_text(raw_text, repeated_lines)
                 classification = classify_text(text)
                 page_classes.append(classification)

@@ -6,6 +6,8 @@ import json
 import sys
 from pathlib import Path
 
+import numpy as np
+
 from vector_store.config import DEFAULT_SOURCE, DEFAULT_STORE, PROJECT_ROOT, Settings
 from vector_store.embeddings import BgeEmbeddingClient
 from vector_store.errors import VectorStoreError
@@ -16,7 +18,13 @@ from vector_store.schemas import read_knowledge_chunks
 def build(source: Path, store_dir: Path, embedder: BgeEmbeddingClient) -> dict[str, object]:
     chunks = read_knowledge_chunks(source)
     texts = [str(chunk["text"]) for chunk in chunks]
-    vectors = embedder.embed(texts)
+    batch_size = 32
+    vector_batches: list[np.ndarray] = []
+    for i in range(0, len(texts), batch_size):
+        batch = texts[i : i + batch_size]
+        batch_vectors = embedder.embed(batch)
+        vector_batches.append(batch_vectors)
+    vectors = np.vstack(vector_batches) if vector_batches else np.empty((0, DIMENSION), dtype=np.float32)
     try:
         source_sha256 = hashlib.sha256(source.read_bytes()).hexdigest()
     except OSError as exc:

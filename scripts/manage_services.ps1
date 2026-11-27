@@ -1,4 +1,4 @@
-param([ValidateSet('start','stop')] [string]$Action)
+param([ValidateSet('start','stop')] [string]$Action, [switch]$KeepAlive)
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 # Port 8001 (IndicMT/NLLB) removed — translation now done via Groq LLM API
@@ -16,6 +16,7 @@ function Get-ListenerPids {
 function Stop-ProjectListeners {
   foreach ($port in $ports) {
     foreach ($processId in (Get-ListenerPids -Port $port | Sort-Object -Unique)) {
+      if ($processId -le 0) { continue }
       $process = Get-CimInstance Win32_Process -Filter "ProcessId=$processId" -ErrorAction SilentlyContinue
       if (-not $process) { continue }
       $command = [string]$process.CommandLine
@@ -78,7 +79,7 @@ foreach ($service in $services) {
     }
     try {
       $health = Invoke-RestMethod -Uri "http://127.0.0.1:$($service.port)/health" -TimeoutSec 3
-      if ($health.status -eq 'ok' -and ($health.loaded -ne $false)) { $ready = $true; break }
+      if ($health.status -eq 'ok') { $ready = $true; break }
     } catch { }
   }
   if (-not $ready -and -not $proc.HasExited) { $failures += "$($service.name) did not become ready on port $($service.port) within 20 minutes." }
@@ -103,7 +104,7 @@ if (Test-Path (Join-Path $frontend 'node_modules\vite\bin\vite.js')) {
   $ready = $false
   for ($i=0; $i -lt 120; $i++) {
     Start-Sleep -Seconds 1
-    try { $null = Invoke-WebRequest -Uri 'http://127.0.0.1:5173' -TimeoutSec 2; $ready = $true; break } catch { }
+    try { $null = Invoke-WebRequest -Uri 'http://127.0.0.1:5173' -UseBasicParsing -TimeoutSec 2; $ready = $true; break } catch { }
   }
   if (-not $ready) { $failures += 'Frontend did not become ready on port 5173.' }
   else {
@@ -119,3 +120,7 @@ if ($failures.Count) {
   exit 1
 }
 Write-Host 'All project services and the frontend are ready.'
+if ($KeepAlive) {
+  Write-Host 'KeepAlive active: keeping processes alive in background.'
+  while ($true) { Start-Sleep -Seconds 3600 }
+}

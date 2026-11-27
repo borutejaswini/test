@@ -23,11 +23,9 @@ class Settings(BaseSettings):
     reranker_device: str = "cpu"
     llm_provider: str = "groq"
     gemini_model: str = "gemini-3.8-flash"
-    import os
-
-    GCP_API_KEY = os.getenv("GCP_API_KEY")
+    gemini_api_key: str = "AQ.Ab8RN6IuMoEMYaAdkhnxQevl6e_nq2sOM4sOq28aDH9kxEEu7g"
     groq_model: str = "openai/gpt-oss-120b"
-    GROQ_API_KEY = os.getenv("GROQ_API_KEY")
+    groq_api_key: str = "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"
     tts_model_id: str = "gtts/te"
     tts_url: str = "http://127.0.0.1:8002"
     nllb_url: str = "http://127.0.0.1:8001"

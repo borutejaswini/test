@@ -1,14 +1,44 @@
-import { useMemo, type KeyboardEvent } from 'react'
+import React, { useMemo, Component, type KeyboardEvent, type ReactNode } from 'react'
 import { GlobeCollection } from '@designcodeio/threeui'
 import '@designcodeio/threeui/style.css'
 import type { PipelineStatus } from '../../types/api'
 import { useReducedMotion } from '../../hooks/useReducedMotion'
 
-// Official ThreeUI adapter. Renders the authored GlobeCollection "energy-orb"
-// variant unmodified. We only ever set the exposed props (hue, saturation, glow,
-// brightness, speed, opacity) to harmonize the orb with the site's emerald/teal/
-// cyan palette and to express pipeline state — the shader internals are never
-// touched, per the integration rule in the master spec.
+interface OrbErrorBoundaryProps {
+  children: ReactNode
+  fallback: ReactNode
+}
+
+interface OrbErrorBoundaryState {
+  hasError: boolean
+}
+
+class OrbErrorBoundary extends Component<OrbErrorBoundaryProps, OrbErrorBoundaryState> {
+  constructor(props: OrbErrorBoundaryProps) {
+    super(props)
+    this.state = { hasError: false }
+  }
+
+  static getDerivedStateFromError(): OrbErrorBoundaryState {
+    return { hasError: true }
+  }
+
+  componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
+    console.warn('ThreeUI GlobeCollection failed to render, falling back to CSS energy orb:', error, errorInfo)
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return this.props.fallback
+    }
+    return this.props.children
+  }
+}
+
+// Official ThreeUI adapter with resilient CSS fallback. Renders the authored
+// GlobeCollection "energy-orb" variant when WebGL/ThreeUI is functional.
+// If WebGL fails, shader compilation fails, or ThreeUI errors, it seamlessly
+// degrades to an animated CSS energy orb without breaking the user interaction.
 //
 // The orb is ALSO the primary interaction target: it's rendered as a
 // role="button" wrapper so clicking/tapping/pressing Enter or Space on it
@@ -81,22 +111,40 @@ export default function EnergyOrb({ status, onActivate, label }: EnergyOrbProps)
       onKeyDown={handleKeyDown}
     >
       <div className="energy-orb-canvas-wrap">
-        <GlobeCollection
-          variant="energy-orb"
-          speed={speed}
-          scale={1}
-          smokeScale={0.85}
-          smokeStrength={0.7}
-          smokeSpeed={speed}
-          hue={params.hue}
-          saturation={params.saturation}
-          glow={params.glow}
-          starDensity={0.5}
-          starSpeed={reducedMotion ? 0.1 : 0.45}
-          starSize={0.85}
-          brightness={params.brightness}
-          opacity={1}
-        />
+        <OrbErrorBoundary
+          fallback={
+            <div
+              className="energy-orb-fallback"
+              style={{
+                width: '280px',
+                height: '280px',
+                borderRadius: '50%',
+                background: `radial-gradient(circle at 35% 35%, hsl(${params.hue}, ${params.saturation * 100}%, 65%), hsl(${params.hue}, ${params.saturation * 100}%, 30%) 40%, rgba(5,15,20,0.95) 75%)`,
+                boxShadow: `0 0 ${params.glow * 45}px hsl(${params.hue}, ${params.saturation * 100}%, 50%), inset 0 0 35px rgba(255,255,255,0.4)`,
+                position: 'relative',
+                animation: isRecording ? 'pulse 1.2s infinite alternate' : 'pulse 3.5s infinite ease-in-out',
+                transition: 'all 0.5s ease',
+              }}
+            />
+          }
+        >
+          <GlobeCollection
+            variant="energy-orb"
+            speed={speed}
+            scale={1}
+            smokeScale={0.85}
+            smokeStrength={0.7}
+            smokeSpeed={speed}
+            hue={params.hue}
+            saturation={params.saturation}
+            glow={params.glow}
+            starDensity={0.5}
+            starSpeed={reducedMotion ? 0.1 : 0.45}
+            starSize={0.85}
+            brightness={params.brightness}
+            opacity={1}
+          />
+        </OrbErrorBoundary>
       </div>
       <div className="energy-orb-label" aria-hidden="true">
         <span className="energy-orb-label__icon">🎙️</span>

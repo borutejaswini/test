@@ -1,6 +1,37 @@
+import React, { Component, type ReactNode } from 'react'
 import { ElementsCollection } from '@designcodeio/threeui'
 import '@designcodeio/threeui/style.css'
 import { useReducedMotion } from '../../hooks/useReducedMotion'
+
+interface BackgroundErrorBoundaryProps {
+  children: ReactNode
+}
+
+interface BackgroundErrorBoundaryState {
+  hasError: boolean
+}
+
+class BackgroundErrorBoundary extends Component<BackgroundErrorBoundaryProps, BackgroundErrorBoundaryState> {
+  constructor(props: BackgroundErrorBoundaryProps) {
+    super(props)
+    this.state = { hasError: false }
+  }
+
+  static getDerivedStateFromError(): BackgroundErrorBoundaryState {
+    return { hasError: true }
+  }
+
+  componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
+    console.warn('ThreeUI ElementsCollection background failed to render, omitting layer:', error, errorInfo)
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return null
+    }
+    return this.props.children
+  }
+}
 
 // Official ThreeUI adapter. Renders the authored ElementsCollection "condensation"
 // variant unmodified — no shader/renderer logic lives in this repo. Props are
@@ -21,7 +52,9 @@ export default function CondensationBackground({ speed = 0.6, dropAmount = 0.65,
 
   return (
     <div className="condensation-canvas" aria-hidden="true">
-      <ElementsCollection variant="condensation" speed={speed} dropAmount={dropAmount} opacity={opacity} />
+      <BackgroundErrorBoundary>
+        <ElementsCollection variant="condensation" speed={speed} dropAmount={dropAmount} opacity={opacity} />
+      </BackgroundErrorBoundary>
     </div>
   )
 }

@@ -32,6 +32,16 @@ export default function AnswerCard({ state, onReset }: AnswerCardProps) {
   const [duration, setDuration] = useState(0)
   const [audioEnded, setAudioEnded] = useState(false)
 
+  // Derive unique source document names from retrieved chunks
+  const sourceDocNames = Array.from(
+    new Set(
+      state.sources
+        .map((s) => s.title)
+        .filter((t): t is string => Boolean(t && t !== 'Agriculture knowledge base'))
+    )
+  )
+  const sourceDocLabel = sourceDocNames.length > 0 ? `(${sourceDocNames.join(', ')})` : ''
+
   const handleTimeUpdate = (cur: number, dur: number) => {
     setCurrentTime(cur)
     setDuration(dur)
@@ -130,7 +140,9 @@ export default function AnswerCard({ state, onReset }: AnswerCardProps) {
               <span className="badge-flag__icon" aria-hidden="true">📑</span>
               <div className="badge-flag__content">
                 <span className="badge-flag__title">ధృవీకరించిన వ్యవసాయ సమాచారం (Verified Knowledge Base)</span>
-                <span className="badge-flag__desc">ఈ సమాధానం అధికారిక వ్యవసాయ డాక్యుమెంట్ (paddy.pdf) ఆధారంగా ధృవీకరించబడింది.</span>
+                <span className="badge-flag__desc">
+                  ఈ సమాధానం అధికారిక వ్యవసాయ డాక్యుమెంట్ {sourceDocLabel ? `${sourceDocLabel} ` : ''}ఆధారంగా ధృవీకరించబడింది.
+                </span>
               </div>
             </div>
           ) : (
