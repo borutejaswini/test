@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # TeluguBridge AI
 
 TeluguBridge AI is an agriculture-focused Telugu voice assistant. Its intended path is:
@@ -101,3 +102,6 @@ The full endpoint is intended to run the complete path above. Do not treat a com
 All model services are configured for CPU inference by default (`WHISPER_DEVICE=cpu`). CPU inference will be slower, and this machine has previously run out of RAM/pagefile when all services were loaded together. The successful CUDA Whisper smoke test recorded in `PROJECT_STATUS.md` is historical; it does not describe the current default.
 
 The real Gemini key belongs only in root `.env`; it must not appear in Git-tracked files, Python/React code, tests, logs, or API responses. The backend alone calls Gemini. Retrieved PDF text is sent to the configured external model only when a Gemini request is authorized and made.
+=======
+# TeluguBridge-AI
+>>>>>>> 77d8dad7be01ac0d63bad934ee29d8442c7e5a6d
